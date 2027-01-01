@@ -26,12 +26,23 @@ export const MAX_WEEKS = 26
 export const TIME_STEP = 30
 export const DAY_END = 24 * 60
 
-export const DEFAULT_SETTINGS: AvailabilitySettings = {
-  weeks: 2,
-  includeWeekends: false,
-  usualHours: { start: 9 * 60, end: 17 * 60 },
-  editedDays: {},
+/** An event from the server that takes up time. */
+export type BusyEvent = {
+  id: string
+  title: string
+  isOptional: boolean
+  isAllDay: boolean
+  /** yyyy-MM-dd for all-day events (`end` is the day after), else a timestamp. */
+  start: string
+  end: string
 }
+
+/** The part of an event that falls on one day. */
+export type DayEvent = TimeRange &
+  Pick<BusyEvent, "id" | "title" | "isOptional">
+
+/** Events keyed by `yyyy-MM-dd`, in the visitor's time zone. */
+export type EventsByDay = Record<string, DayEvent[]>
 
 export function toDayKey(day: Date) {
   return format(day, "yyyy-MM-dd")
@@ -82,6 +93,67 @@ export function normalizeRanges(ranges: TimeRange[]): TimeRange[] {
   return result
 }
 
+/** Splits events into days, using the browser's time zone for the hours. */
+export function groupEventsByDay(events: BusyEvent[]): EventsByDay {
+  const days: EventsByDay = {}
+  for (const { id, title, isOptional, isAllDay, start, end } of events) {
+    const from = isAllDay ? fromDayKey(start) : new Date(start)
+    const to = isAllDay ? fromDayKey(end) : new Date(end)
+    for (let day = startOfDay(from); day < to; day = addDays(day, 1)) {
+      const part = {
+        id,
+        title,
+        isOptional,
+        start: from > day ? minutesInto(from) : 0,
+        end: to >= addDays(day, 1) ? DAY_END : minutesInto(to),
+      }
+      if (part.start < part.end) (days[toDayKey(day)] ??= []).push(part)
+    }
+  }
+  for (const list of Object.values(days)) {
+    list.sort((a, b) => a.start - b.start || a.end - b.end)
+  }
+  return days
+}
+
+function minutesInto(date: Date) {
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+/**
+ * What is left of `ranges` around the events. Pieces shorter than the smallest
+ * slot are dropped, so a gap between two meetings is not offered as free time.
+ */
+export function aroundEvents(
+  ranges: TimeRange[],
+  events: TimeRange[]
+): TimeRange[] {
+  return normalizeRanges(events).reduce(
+    (free, event) =>
+      free.flatMap((range) => {
+        if (event.end <= range.start || event.start >= range.end) return [range]
+        return [
+          { start: range.start, end: event.start },
+          { start: event.end, end: range.end },
+        ].filter((piece) => piece.end - piece.start >= TIME_STEP)
+      }),
+    ranges
+  )
+}
+
+/**
+ * Closes the gaps that only exist because of an event, so an edited day gets
+ * the time back if that event is later moved or cancelled.
+ */
+function withoutEventGaps(ranges: TimeRange[], events: TimeRange[]) {
+  const gaps = normalizeRanges(events).filter(
+    (event) =>
+      ranges.some((range) => range.end === event.start) &&
+      ranges.some((range) => range.start === event.end)
+  )
+  return normalizeRanges([...ranges, ...gaps])
+}
+
 /** Moves one edge of a range, pushing the other so start stays before end. */
 export function moveRange(
   range: TimeRange,
@@ -116,12 +188,18 @@ export type DayAvailability = {
   isSelectable: boolean
   /** null when nothing is set for the day, [] when the user is not free. */
   ranges: TimeRange[] | null
+  events: DayEvent[]
 }
 
+/**
+ * Hours go around every event. On a day the user has edited, their own hours
+ * win over optional events but never over the others.
+ */
 export function getDayAvailability(
   day: Date,
   today: Date,
-  settings: AvailabilitySettings
+  settings: AvailabilitySettings,
+  eventsByDay: EventsByDay
 ): DayAvailability {
   const date = startOfDay(day)
   const isSelectable =
@@ -132,16 +210,26 @@ export function getDayAvailability(
       isShared: false,
       isSelectable: false,
       ranges: null,
+      events: [],
     }
   }
   const isShared = date < addDays(startOfDay(today), settings.weeks * 7)
   const edited = settings.editedDays[toDayKey(date)]
+  const events = eventsByDay[toDayKey(date)] ?? []
+  const hours = edited ?? (isShared ? [settings.usualHours] : null)
   return {
     isEdited: edited !== undefined,
     isShared,
     isSelectable,
-    ranges: edited ?? (isShared ? [settings.usualHours] : null),
+    ranges:
+      hours &&
+      aroundEvents(hours, edited ? events.filter(isRequired) : events),
+    events,
   }
+}
+
+export function isRequired(event: DayEvent) {
+  return !event.isOptional
 }
 
 /** Every day the message covers, starting today. */
@@ -157,21 +245,33 @@ export function editDay(
   settings: AvailabilitySettings,
   today: Date,
   day: Date,
-  ranges: TimeRange[] | null
+  ranges: TimeRange[] | null,
+  eventsByDay: EventsByDay
 ): AvailabilitySettings {
   const editedDays = { ...settings.editedDays }
   const key = toDayKey(day)
-  const next = ranges && normalizeRanges(ranges)
-  const shared = getDayAvailability(day, today, {
-    ...settings,
-    editedDays: {},
-  }).isShared
+  const { isShared, events } = getDayAvailability(
+    day,
+    today,
+    settings,
+    eventsByDay
+  )
+  const next = ranges && withoutEventGaps(ranges, events.filter(isRequired))
+  const { usualHours } = settings
   const matchesUsual =
+    isShared &&
     next?.length === 1 &&
-    next[0].start === settings.usualHours.start &&
-    next[0].end === settings.usualHours.end
+    next[0].start === usualHours.start &&
+    next[0].end === usualHours.end &&
+    // Keeping the usual hours over an optional event is a real change.
+    !events.some(
+      (event) =>
+        event.isOptional &&
+        event.start < usualHours.end &&
+        event.end > usualHours.start
+    )
 
-  if (!next || (matchesUsual && shared)) delete editedDays[key]
+  if (!next || matchesUsual) delete editedDays[key]
   else editedDays[key] = next
   return { ...settings, editedDays }
 }
@@ -179,7 +279,7 @@ export function editDay(
 /** Edited days the user can still see and reset. */
 export function countEditedDays(today: Date, settings: AvailabilitySettings) {
   return Object.keys(settings.editedDays).filter(
-    (key) => getDayAvailability(fromDayKey(key), today, settings).isEdited
+    (key) => getDayAvailability(fromDayKey(key), today, settings, {}).isEdited
   ).length
 }
 
@@ -202,7 +302,8 @@ const NUMBER_WORDS = [
 export function buildMessage(
   name: string,
   today: Date,
-  settings: AvailabilitySettings
+  settings: AvailabilitySettings,
+  eventsByDay: EventsByDay
 ) {
   const trimmed = name.trim()
   const greeting = trimmed ? `Hi ${trimmed},` : "Hi,"
@@ -212,7 +313,7 @@ export function buildMessage(
       : `the next ${NUMBER_WORDS[settings.weeks] ?? settings.weeks} weeks`
 
   const lines = getSharedDays(today, settings).flatMap((day) => {
-    const { ranges } = getDayAvailability(day, today, settings)
+    const { ranges } = getDayAvailability(day, today, settings, eventsByDay)
     if (!ranges?.length) return []
     return `${format(day, "EEEE (MM/dd)")}: ${ranges.map(formatRange).join(", ")}`
   })
@@ -233,48 +334,4 @@ export function describeSharedDays(
   return isSameDay(first, last)
     ? label(first)
     : `${label(first)} to ${label(last)}`
-}
-
-function isTimeRange(value: unknown): value is TimeRange {
-  if (typeof value !== "object" || value === null) return false
-  const { start, end } = value as Record<string, unknown>
-  return (
-    Number.isInteger(start) &&
-    Number.isInteger(end) &&
-    (start as number) >= 0 &&
-    (end as number) <= DAY_END &&
-    (start as number) < (end as number)
-  )
-}
-
-/** Reads saved settings, falling back to defaults for anything malformed. */
-export function parseSettings(raw: string | null): AvailabilitySettings {
-  if (!raw) return DEFAULT_SETTINGS
-  try {
-    const saved = JSON.parse(raw) as Partial<AvailabilitySettings>
-    const weeks = saved.weeks
-    return {
-      weeks:
-        typeof weeks === "number" &&
-        Number.isInteger(weeks) &&
-        weeks >= MIN_WEEKS &&
-        weeks <= MAX_WEEKS
-          ? weeks
-          : DEFAULT_SETTINGS.weeks,
-      includeWeekends: saved.includeWeekends === true,
-      usualHours: isTimeRange(saved.usualHours)
-        ? saved.usualHours
-        : DEFAULT_SETTINGS.usualHours,
-      editedDays: Object.fromEntries(
-        Object.entries(saved.editedDays ?? {}).filter(
-          ([key, ranges]) =>
-            /^\d{4}-\d{2}-\d{2}$/.test(key) &&
-            Array.isArray(ranges) &&
-            ranges.every(isTimeRange)
-        )
-      ),
-    }
-  } catch {
-    return DEFAULT_SETTINGS
-  }
 }

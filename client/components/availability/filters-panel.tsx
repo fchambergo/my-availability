@@ -7,7 +7,8 @@ import {
   PlusIcon,
 } from "@phosphor-icons/react"
 
-import { HoursChip } from "@/components/availability/day-cell"
+import { CalendarSection } from "@/components/availability/calendar-section"
+import { EventChip, HoursChip } from "@/components/availability/day-cell"
 import { Panel } from "@/components/availability/panel"
 import { TimeSelect } from "@/components/availability/time-select"
 import { Button } from "@/components/ui/button"
@@ -22,17 +23,28 @@ import {
   moveRange,
   type AvailabilitySettings,
 } from "@/lib/availability"
+import type { CalendarStatus } from "@/lib/use-calendar-events"
 
 export function FiltersPanel({
   today,
   settings,
   onChange,
+  saveFailed,
+  onRetrySave,
+  calendarStatus,
+  onRetryCalendar,
+  connectFailed,
 }: {
   today: Date
   settings: AvailabilitySettings
   onChange: (
     change: (current: AvailabilitySettings) => AvailabilitySettings
   ) => void
+  saveFailed: boolean
+  onRetrySave: () => void
+  calendarStatus: CalendarStatus
+  onRetryCalendar: () => void
+  connectFailed: boolean
 }) {
   const editedCount = countEditedDays(today, settings)
 
@@ -48,6 +60,17 @@ export function FiltersPanel({
       <h1 id="filters-title" className="text-lg font-medium">
         Your availability
       </h1>
+
+      {saveFailed && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="text-xs text-destructive">
+            Your last changes are not saved yet.
+          </p>
+          <Button variant="outline" size="sm" onClick={onRetrySave}>
+            Save again
+          </Button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="weeks">Weeks to share</Label>
@@ -139,6 +162,14 @@ export function FiltersPanel({
 
       <hr />
 
+      <CalendarSection
+        status={calendarStatus}
+        connectFailed={connectFailed}
+        onRetry={onRetryCalendar}
+      />
+
+      <hr />
+
       <div className="flex flex-col gap-2 text-xs text-body">
         <h2 className="text-sm font-medium text-foreground">
           What the colors mean
@@ -160,6 +191,16 @@ export function FiltersPanel({
             Not free
           </HoursChip>
           Left out of message
+        </div>
+        <div className="flex items-center gap-2">
+          <EventChip className="w-[88px]">1pm Lunch</EventChip>
+          Calendar event
+        </div>
+        <div className="flex items-center gap-2">
+          <EventChip isOptional className="w-[88px]">
+            3pm Demo
+          </EventChip>
+          Optional event
         </div>
       </div>
 

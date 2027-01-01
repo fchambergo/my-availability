@@ -8,22 +8,34 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { buildMessage, type AvailabilitySettings } from "@/lib/availability"
+import {
+  buildMessage,
+  type AvailabilitySettings,
+  type EventsByDay,
+} from "@/lib/availability"
+import type { CalendarStatus } from "@/lib/use-calendar-events"
 
 export function MessagePanel({
   today,
   settings,
+  eventsByDay,
+  calendarStatus,
 }: {
   today: Date
   settings: AvailabilitySettings
+  eventsByDay: EventsByDay
+  calendarStatus: CalendarStatus
 }) {
   const [name, setName] = useState("")
   // Remembering the text means any later change turns "Copied" off by itself.
   const [copied, setCopied] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const messageRef = useRef<HTMLTextAreaElement>(null)
-  const message = buildMessage(name, today, settings)
+  const message = buildMessage(name, today, settings, eventsByDay)
   const isCopied = copied === message
+  const isChecking = calendarStatus === "loading"
+  const mayMissEvents =
+    calendarStatus === "error" || calendarStatus === "reconnect"
 
   useEffect(() => {
     if (copied === null) return
@@ -77,9 +89,19 @@ export function MessagePanel({
           className="min-h-64 flex-1 resize-none text-sm xl:field-sizing-fixed"
         />
       </div>
-      <Button className="w-full" onClick={copy}>
+      {mayMissEvents && (
+        <p role="alert" className="text-xs text-destructive">
+          We could not check your Google Calendar, so this may offer times when
+          you are busy.
+        </p>
+      )}
+      <Button className="w-full" onClick={copy} disabled={isChecking}>
         {isCopied ? <CheckIcon /> : <CopyIcon />}
-        {isCopied ? "Copied" : "Copy message"}
+        {isChecking
+          ? "Checking your calendar"
+          : isCopied
+            ? "Copied"
+            : "Copy message"}
       </Button>
     </Panel>
   )

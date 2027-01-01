@@ -5,7 +5,6 @@ import { addDays } from "date-fns"
 import { DayCellContent } from "@/components/availability/day-cell"
 import {
   buildMessage,
-  DEFAULT_SETTINGS,
   getDayAvailability,
   type AvailabilitySettings,
 } from "@/lib/availability"
@@ -13,7 +12,9 @@ import {
 const TODAY = new Date(2027, 1, 1)
 const FIRST_DAY = new Date(2027, 0, 31)
 const SAMPLE: AvailabilitySettings = {
-  ...DEFAULT_SETTINGS,
+  weeks: 2,
+  includeWeekends: false,
+  usualHours: { start: 540, end: 1020 },
   editedDays: {
     "2027-02-02": [{ start: 660, end: 1020 }],
     "2027-02-04": [
@@ -25,7 +26,7 @@ const SAMPLE: AvailabilitySettings = {
   },
 }
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const MESSAGE = buildMessage("Priya", TODAY, SAMPLE)
+const MESSAGE = buildMessage("Priya", TODAY, SAMPLE, {})
 
 /** A picture of the app for the login page. Nothing in it is interactive. */
 export function ProductPreview() {
@@ -67,7 +68,8 @@ export function ProductPreview() {
             const { ranges, isEdited, isSelectable } = getDayAvailability(
               day,
               TODAY,
-              SAMPLE
+              SAMPLE,
+              {}
             )
             const isMuted = !isSelectable || day.getMonth() !== 1
             return (

@@ -5,14 +5,19 @@ import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { PlusIcon, TrashIcon, XIcon } from "@phosphor-icons/react"
 import { format } from "date-fns"
 
+import { EventChip, formatEventTime } from "@/components/availability/day-cell"
 import { TimeSelect } from "@/components/availability/time-select"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { PopoverDescription, PopoverTitle } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 import {
+  aroundEvents,
+  formatRange,
+  isRequired,
   moveRange,
   nextRange,
+  normalizeRanges,
   type DayAvailability,
   type TimeRange,
 } from "@/lib/availability"
@@ -33,9 +38,14 @@ export function DayEditor({
   onUseUsualHours: () => void
   onClose: () => void
 }) {
-  const [ranges, setRanges] = useState(availability.ranges ?? [usualHours])
+  const [initialRanges] = useState(availability.ranges ?? [usualHours])
+  const [ranges, setRanges] = useState(initialRanges)
+  const { events } = availability
   const isFree = ranges.length > 0
   const extraRange = isFree ? nextRange(ranges) : null
+  const chosen = normalizeRanges(ranges)
+  const saved = aroundEvents(chosen, events.filter(isRequired))
+  const isCut = JSON.stringify(saved) !== JSON.stringify(chosen)
 
   function changeRange(index: number, edge: "start" | "end", value: number) {
     setRanges((current) =>
@@ -50,7 +60,9 @@ export function DayEditor({
       className="flex flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault()
-        onSave(ranges)
+        // Days after the shared weeks start empty, so saving them is a change.
+        if (ranges === initialRanges && availability.ranges) onClose()
+        else onSave(ranges)
       }}
     >
       <div className="flex items-center gap-2">
@@ -122,6 +134,35 @@ export function DayEditor({
             Add more hours
           </Button>
         </div>
+      )}
+
+      {events.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium">On your calendar</h3>
+          <ul className="flex max-h-36 flex-col gap-1 overflow-y-auto">
+            {events.map((event) => (
+              <li key={event.id}>
+                <EventChip isOptional={event.isOptional}>
+                  {formatEventTime(event)} {event.title}
+                  {event.isOptional && " (optional)"}
+                </EventChip>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted-foreground">
+            {events.some((event) => event.isOptional)
+              ? "You can set hours over optional events."
+              : "Your hours go around these events."}
+          </p>
+        </div>
+      )}
+
+      {isCut && (
+        <p role="status" className="text-xs text-body">
+          {saved.length
+            ? `Around your events, this becomes ${saved.map(formatRange).join(", ")}.`
+            : "Your events take up all of these hours, so you will show as not free."}
+        </p>
       )}
 
       <hr />
