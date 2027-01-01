@@ -30,7 +30,13 @@ export function TimeSelect({
   /** Names the field when there is no visible label. */
   label?: string
 }) {
-  const times = edge === "start" ? START_TIMES : END_TIMES
+  const steps = edge === "start" ? START_TIMES : END_TIMES
+  // Hours around a calendar event can fall between the usual steps.
+  const times = steps.some((time) => time.value === value)
+    ? steps
+    : [...steps, { value, label: formatTimeLong(value) }].sort(
+        (a, b) => a.value - b.value
+      )
   return (
     <Select
       items={times}
